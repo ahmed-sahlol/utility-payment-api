@@ -1,95 +1,174 @@
-# Utility Payment API
+# Utility Payment System
 
-A RESTful backend API for managing utility bill payments, built with Node.js, Express.js, and PostgreSQL.
+A full-stack utility bill payment application built with **Node.js, Express, PostgreSQL, and React**.
 
-The project demonstrates backend engineering concepts including authentication, authorization, database transactions, payment lifecycle management, automated recovery, and automated testing.
+The project demonstrates backend engineering concepts such as JWT authentication, authorization, transactional payment
+processing, database consistency, concurrency control, and automated recovery of interrupted payments.
 
 ## Features
 
+### Authentication & Authorization
+
 - User registration and login.
-- Password hashing with bcrypt.
+- Password hashing using bcrypt.
 - JWT-based authentication.
-- Create, retrieve, and update utility payments.
-- User-level authorization to protect payment records.
-- Input validation for payment amounts, bill types, and payment IDs.
-- PostgreSQL integration using parameterized queries.
-- Transactional payment status updates.
-- Payment status history for tracking state transitions.
-- Simulated payment processing with successful and failed outcomes.
-- Automatic recovery of eligible stale payments.
-- Concurrent recovery protection using PostgreSQL row locking.
-- API documentation with Swagger/OpenAPI.
-- Unit and integration tests using Jest and Supertest.
+- User-specific payment access and ownership protection.
+- Protected frontend routes.
+
+### Payment Management
+
+- Create utility payments.
+- View payment history and payment details.
+- Update pending payments.
+- Process payments with simulated success and failure outcomes.
+- Track payment status transitions.
+
+### Backend Engineering
+
+- RESTful API using Express.js.
+- PostgreSQL integration using parameterized SQL queries.
+- Database transactions for consistent payment updates.
+- Payment status history.
+- Row-level locking with `FOR UPDATE SKIP LOCKED`.
+- Automatic recovery of stale processing payments.
+- Swagger/OpenAPI documentation.
+
+### Frontend
+
+- React-based dashboard.
+- Registration and login pages.
+- Payment creation and management.
+- Payment details and status visualization.
+- Protected routes and API integration.
+
+## Tech Stack
+
+| Layer             | Technologies         |
+|-------------------|----------------------|
+| Backend           | Node.js, Express.js  |
+| Frontend          | React, Vite          |
+| Database          | PostgreSQL           |
+| Database Client   | node-postgres (`pg`) |
+| Authentication    | JWT, bcrypt          |
+| Styling           | Tailwind CSS         |
+| API Documentation | Swagger / OpenAPI    |
+| Testing           | Jest, Supertest      |
+| Version Control   | Git, GitHub          |
+
+## Architecture
+
+```text
+                 React Frontend
+                 (Vite + React)
+                       |
+                       | HTTP / JSON
+                       v
+                Express REST API
+                       |
+             +---------+---------+
+             |         |         |
+          Routes   Middleware  Controllers
+             |         |         |
+             +---------+---------+
+                       |
+                 Service Layer
+                       |
+                       v
+                  PostgreSQL
+                       |
+             +---------+---------+
+             |                   |
+          Payments         Status History
+```
 
 ## Payment Lifecycle
 
 Payments follow this lifecycle:
 
 ```text
-pending
-   |
-   v
-processing
-   |
-   +------> successful
-   |
-   +------> failed
+       pending
+          |
+          v
+      processing
+          |
+       +--+--+
+       |     |
+       v     v
+  successful failed
 ```
 
-When payment processing starts, the API saves the simulated result and changes the payment status to `processing` in a database transaction.
+The payment processing workflow includes:
 
-Each status transition is recorded in `payment_status_history`. Transactions help keep payment updates and their corresponding history entries consistent.
+1. A pending payment is selected for processing.
+2. The payment status changes to `processing`.
+3. The simulated processing result is stored.
+4. The final payment status is recorded.
+5. Status transitions are saved in the payment history table.
 
 ### Automatic Payment Recovery
 
-The server periodically checks for payments that have remained in `processing` for more than five minutes.
+The backend includes a background recovery job to handle interrupted payment processing.
 
-- The recovery job runs when the server starts and then every minute.
-- Payments with a saved result of `successful` or `failed` can be recovered.
-- The recovery process updates the payment status and records the transition in the history table.
-- PostgreSQL row locking with `FOR UPDATE SKIP LOCKED` helps prevent concurrent recovery workers from processing the same row.
-- Payments without a valid saved result are left unchanged because their final outcome is unknown.
+- Runs when the server starts and every 60 seconds afterward.
+- Finds payments that have remained in `processing` for more than five minutes.
+- Recovers payments with a saved, valid processing result.
+- Uses PostgreSQL transactions and `FOR UPDATE SKIP LOCKED` to coordinate concurrent recovery workers.
+- Leaves payments with unknown outcomes unchanged rather than guessing their final status.
 
-This recovery mechanism demonstrates how a backend can handle interrupted payment processing without guessing the outcome of an uncertain payment.
+This demonstrates how a backend can recover from interrupted operations while preserving data consistency.
 
-## Tech Stack
+## API Endpoints
 
-- **Node.js** — JavaScript runtime.
-- **Express.js** — REST API framework.
-- **PostgreSQL** — Relational database.
-- **node-postgres (`pg`)** — PostgreSQL client.
-- **bcrypt** — Password hashing.
-- **JSON Web Token (JWT)** — Authentication.
-- **Jest** — Testing framework.
-- **Supertest** — HTTP endpoint testing.
-- **Swagger/OpenAPI** — API documentation.
+All payment endpoints require JWT authentication.
+
+### Authentication
+
+| Method | Endpoint         | Description                    |
+|--------|------------------|--------------------------------|
+| POST   | `/auth/register` | Register a new user            |
+| POST   | `/auth/login`    | Authenticate and receive a JWT |
+
+### Payments
+
+| Method | Endpoint                | Description                           |
+|--------|-------------------------|---------------------------------------|
+| POST   | `/payments`             | Create a payment                      |
+| GET    | `/payments`             | Get the authenticated user's payments |
+| GET    | `/payments/:id`         | Get payment details                   |
+| PATCH  | `/payments/:id`         | Update a pending payment              |
+| POST   | `/payments/:id/process` | Process a payment                     |
+
+### Other
+
+| Method | Endpoint    | Description               |
+|--------|-------------|---------------------------|
+| GET    | `/health`   | API health check          |
+| GET    | `/api-docs` | Swagger API documentation |
 
 ## Getting Started
 
 ### Prerequisites
 
-Install the following:
-
 - Node.js
 - npm
 - PostgreSQL
 
-### 1. Clone the Repository
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/ahmed-sahlol/utility-payment-api.git
 cd utility-payment-api
 ```
 
-### 2. Install Dependencies
+### 2. Install backend dependencies
 
 ```bash
 npm install
 ```
 
-### 3. Configure Environment Variables
+### 3. Configure backend environment variables
 
-Create a `.env` file in the project root:
+Create a `.env` file in the root directory:
 
 ```env
 PORT=3000
@@ -101,245 +180,131 @@ DB_USER=your_database_user
 DB_PASSWORD=your_database_password
 
 JWT_SECRET=your_long_random_secret
-
 TEST_DB_NAME=utility_payment_test
+
+CLIENT_URL=http://localhost:5173
 ```
 
-Use your own database credentials and a strong, private JWT secret. Configure the required database tables and constraints before starting the API.
+Use your own PostgreSQL credentials and a strong, private JWT secret.
 
-Integration tests require a separate test database named `utility_payment_test`, configured with the expected schema.
+Make sure the required database schema is created before starting the application.
 
-**Security:** Never commit `.env`, database credentials, or real secrets to GitHub.
-
-### 4. Start the Server
+### 4. Start the backend
 
 ```bash
 npm start
 ```
 
-The API runs at:
+The API will run at:
 
 `http://localhost:3000`
 
-Health check:
+### 5. Set up the frontend
 
-`GET /health`
+Open another terminal:
 
-Swagger API documentation:
-
-`http://localhost:3000/api-docs`
-
-## API Endpoints
-
-### Authentication
-
-| Method | Endpoint | Description | Authentication |
-|---|---|---|---|
-| POST | `/auth/register` | Register a new user | Not required |
-| POST | `/auth/login` | Log in and receive a JWT | Not required |
-
-### Payments
-
-| Method | Endpoint | Description | Authentication |
-|---|---|---|---|
-| POST | `/payments` | Create a payment | Required |
-| GET | `/payments` | Retrieve the authenticated user's payments | Required |
-| GET | `/payments/:id` | Retrieve a payment by ID | Required |
-| PATCH | `/payments/:id` | Update a pending payment | Required |
-
-For the complete request and response schemas, refer to the Swagger documentation at `/api-docs`.
-
-## Authentication
-
-After logging in, the API returns a JWT.
-
-Include the token in the `Authorization` header when calling protected endpoints:
-
-```http
-Authorization: Bearer <your_jwt_token>
+```bash
+cd frontend
+npm install
 ```
 
-Replace `<your_jwt_token>` with the token returned by the login endpoint.
+Create `frontend/.env`:
 
-## Payments API Examples
-
-### Create a Payment
-
-**POST** `/payments`
-
-Headers:
-
-```http
-Content-Type: application/json
-Authorization: Bearer <your_jwt_token>
+```env
+VITE_API_URL=http://localhost:3000
 ```
 
-Request body:
+Start the development server:
 
-```json
-{
-  "billType": "electricity",
-  "amount": 250
-}
+```bash
+npm run dev
 ```
 
-Example response — `201 Created`:
+The frontend will be available at:
 
-```json
-{
-  "paymentId": "generated-payment-uuid",
-  "amount": 250,
-  "billType": "electricity",
-  "status": "pending"
-}
-```
-
-The payment ID is generated by the server.
-
-Supported bill types:
-
-- `electricity`
-- `water`
-- `gas`
-
-The amount must be a finite number greater than zero.
-
-### Retrieve All Payments
-
-**GET** `/payments`
-
-Returns the authenticated user's payments, ordered by creation date with the newest first.
-
-### Retrieve a Payment by ID
-
-**GET** `/payments/:id`
-
-Returns the requested payment if it exists and belongs to the authenticated user.
-
-Possible responses:
-
-- `200 OK` — Payment found.
-- `400 Bad Request` — Invalid payment ID.
-- `404 Not Found` — Payment not found or not owned by the authenticated user.
-- `500 Internal Server Error` — Unexpected server or database error.
-
-### Update a Payment
-
-**PATCH** `/payments/:id`
-
-Update the amount:
-
-```json
-{
-  "amount": 300
-}
-```
-
-Update the bill type:
-
-```json
-{
-  "billType": "water"
-}
-```
-
-Update both fields:
-
-```json
-{
-  "amount": 300,
-  "billType": "water"
-}
-```
-
-Possible responses:
-
-- `200 OK` — Payment updated.
-- `400 Bad Request` — Invalid payment ID or input.
-- `404 Not Found` — Payment not found or not owned by the authenticated user.
-- `409 Conflict` — Payment cannot be updated because its status is not `pending`.
-- `500 Internal Server Error` — Unexpected server or database error.
-
-Only the authenticated user's payments can be updated, and only while their status is `pending`.
-
-## Database Design
-
-The API uses PostgreSQL tables to store user information, payments, and payment status history.
-
-The `payments` table stores payment details, status, timestamps, and the simulated processing result.
-
-The `payment_status_history` table records each status transition with the payment ID, previous status, new status, and change timestamp.
-
-Database transactions are used when changing payment status and recording its history, helping prevent inconsistent state transitions.
-
-## Validation Rules
-
-### Creating Payments
-
-- `billType` is required and must be a supported string.
-- `amount` is required and must be a finite, positive number.
-- Unsupported bill types are rejected.
-
-### Updating Payments
-
-- The payment ID must be a valid UUID.
-- At least one of `amount` or `billType` must be provided.
-- If provided, `amount` must be a finite, positive number.
-- If provided, `billType` must be supported.
-- Only payments with `pending` status can be updated.
+`http://localhost:5173`
 
 ## Running Tests
 
-Run the test suite:
+Run backend automated tests from the project root:
 
 ```bash
 npm test
 ```
 
-The project includes unit tests and PostgreSQL integration tests using Jest and Supertest.
+The test suite uses Jest and Supertest.
 
-The integration tests use a dedicated test database. The test setup checks `TEST_DB_NAME` to help prevent tests from running against an unintended database.
+The integration tests require a separate PostgreSQL test database configured with the expected schema.
 
-Keep test data separate from application data.
+### Production Build
+
+Build the React frontend:
+
+```bash
+cd frontend
+npm run build
+```
+
+Vite generates the production files inside `frontend/dist`.
 
 ## Project Structure
 
 ```text
 utility-payment-api/
+│
 ├── controllers/
 │   ├── authController.js
 │   └── paymentController.js
+│
 ├── middleware/
 │   └── authMiddleware.js
+│
 ├── routes/
 │   ├── authRoutes.js
 │   └── paymentRoutes.js
+│
 ├── services/
 │   ├── authService.js
 │   └── paymentService.js
+│
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── App.jsx
+│   │   ├── AuthContext.jsx
+│   │   ├── ProtectedRoute.jsx
+│   │   └── api.js
+│   └── package.json
+│
 ├── app.js
 ├── server.js
 ├── db.js
 ├── package.json
-├── .gitignore
 └── README.md
 ```
 
-The project also contains Jest test files and Swagger/OpenAPI configuration.
+## Testing Results
+
+- Backend automated tests: **45 passed**.
+- Test suites: **4 passed**.
+- Frontend production build: **Successful**.
+- Manual testing: Registration, login, payment creation, payment details, payment updates, and payment processing.
+- Authorization testing: Verified that users cannot access payments belonging to other users.
 
 ## Future Improvements
 
-- Add pagination and filtering for payment records.
-- Introduce centralized error handling and consistent error responses.
+- Add payment pagination and advanced filtering.
+- Introduce database migrations.
 - Add rate limiting and further security hardening.
-- Add database migrations for schema changes.
-- Improve graceful shutdown handling for background recovery tasks.
-- Expand integration coverage for authentication and authorization edge cases.
+- Expand concurrency and failure-recovery tests.
+- Deploy the frontend and backend.
+- Add CI/CD automation.
 
 ## Author
 
 **Ahmed Mostafa**
 
-GitHub: [ahmed-sahlol](https://github.com/ahmed-sahlol)
+GitHub: [@ahmed-sahlol](https://github.com/ahmed-sahlol)
 
-Repository: [utility-payment-api](https://github.com/ahmed-sahlol/utility-payment-api)
+[Project Repository](https://github.com/ahmed-sahlol/utility-payment-api)
