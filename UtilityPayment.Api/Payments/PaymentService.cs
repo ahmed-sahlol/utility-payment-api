@@ -8,13 +8,14 @@ namespace UtilityPayment.Api.Payments;
 public sealed class PaymentService(NpgsqlDataSource dataSource)
 {
     private static readonly HashSet<string> BillTypes = ["electricity", "water", "gas"];
+    private const decimal MaxPaymentAmount = 9_999_999_999.99m;
 
     public async Task<CreatePaymentResult> CreateAsync(
         Guid userId, string idempotencyKey, CreatePaymentRequest request, CancellationToken ct)
     {
-        var billType = request.BillType.Trim().ToLowerInvariant();
-        if (!ValidBillType(billType) || request.Amount <= 0 ||
-            decimal.Round(request.Amount, 2) != request.Amount)
+        var billType = request.BillType?.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(billType) || !ValidBillType(billType) ||
+            !ValidAmount(request.Amount))
             return new(null, Invalid: true, Conflict: false, Replayed: false);
 
         var requestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -145,9 +146,9 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
     public async Task<PaymentDto?> UpdateAsync(Guid userId, Guid id, UpdatePaymentRequest request, CancellationToken ct)
     {
         if (request.BillType is null && request.Amount is null) return null;
-        if (request.BillType is not null && !ValidBillType(request.BillType)) return null;
-        if (request.Amount is <= 0 || (request.Amount is not null && decimal.Round(request.Amount.Value, 2) != request.Amount.Value))
-            return null;
+        if (request.BillType is not null &&
+            (string.IsNullOrWhiteSpace(request.BillType) || !ValidBillType(request.BillType))) return null;
+        if (request.Amount is not null && !ValidAmount(request.Amount.Value)) return null;
 
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
@@ -243,6 +244,10 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
     }
 
     private static bool ValidBillType(string value) => BillTypes.Contains(value.Trim().ToLowerInvariant());
+
+    private static bool ValidAmount(decimal amount) =>
+        amount > 0 && amount <= MaxPaymentAmount && decimal.Round(amount, 2) == amount;
+
     private static PaymentDto ReadPayment(NpgsqlDataReader reader) =>
         new(reader.GetGuid(0), reader.GetString(1), reader.GetDecimal(2), reader.GetString(3),
             reader.GetDateTime(4), reader.GetDateTime(5));

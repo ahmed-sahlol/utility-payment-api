@@ -88,6 +88,47 @@ public sealed class PaymentIdempotencyTests(PostgreSqlFixture fixture)
         Assert.Equal(1, await CountPaymentsAsync(secondUser));
     }
 
+    [Fact]
+    public async Task InvalidAmountOrBillType_IsRejectedBeforeWritingToDatabase()
+    {
+        var userId = await CreateUserAsync();
+        await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
+        var service = new PaymentService(dataSource);
+        var invalidRequests = new[]
+        {
+            new CreatePaymentRequest("electricity", 0m),
+            new CreatePaymentRequest("electricity", 10_000_000_000m),
+            new CreatePaymentRequest("electricity", 10.123m),
+            new CreatePaymentRequest("invalid", 10m),
+            new CreatePaymentRequest(null!, 10m)
+        };
+
+        foreach (var request in invalidRequests)
+        {
+            var result = await service.CreateAsync(
+                userId, Guid.NewGuid().ToString("N"), request, CancellationToken.None);
+            Assert.True(result.Invalid);
+            Assert.Null(result.Payment);
+        }
+
+        Assert.Equal(0, await CountPaymentsAsync(userId));
+    }
+
+    [Fact]
+    public async Task MaximumNumericAmount_IsAccepted()
+    {
+        var userId = await CreateUserAsync();
+        await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
+        var service = new PaymentService(dataSource);
+
+        var result = await service.CreateAsync(userId, "maximum-amount",
+            new CreatePaymentRequest("electricity", 9_999_999_999.99m), CancellationToken.None);
+
+        Assert.False(result.Invalid);
+        Assert.NotNull(result.Payment);
+        Assert.Equal(9_999_999_999.99m, result.Payment.Amount);
+    }
+
     private async Task<Guid> CreateUserAsync()
     {
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
