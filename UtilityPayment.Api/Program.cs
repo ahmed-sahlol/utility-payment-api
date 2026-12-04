@@ -71,7 +71,7 @@ payments.MapPost("/", async (CreatePaymentRequest request, ClaimsPrincipal princ
 {
     if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
     var payment = await service.CreateAsync(userId, request, ct);
-    return payment is null ? Results.BadRequest(new { message = "Bill type must be electricity, water, or gas; amount must be greater than zero." })
+    return payment is null ? Results.BadRequest(new { message = "Bill type must be electricity, water, or gas; amount must be greater than zero and fit NUMERIC(12,2)." })
         : Results.Created($"/payments/{payment.Id}", payment);
 });
 payments.MapGet("/", async (ClaimsPrincipal principal, PaymentService service, CancellationToken ct) =>
@@ -84,6 +84,12 @@ payments.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal principal, Payment
     if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
     var payment = await service.GetByIdAsync(userId, id, ct);
     return payment is null ? Results.NotFound() : Results.Ok(payment);
+});
+payments.MapGet("/{id:guid}/history", async (Guid id, ClaimsPrincipal principal, PaymentService service, CancellationToken ct) =>
+{
+    if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
+    if (await service.GetByIdAsync(userId, id, ct) is null) return Results.NotFound();
+    return Results.Ok(await service.GetHistoryAsync(id, ct));
 });
 payments.MapPatch("/{id:guid}", async (Guid id, UpdatePaymentRequest request, ClaimsPrincipal principal, PaymentService service, CancellationToken ct) =>
 {
@@ -98,4 +104,5 @@ payments.MapPost("/{id:guid}/process", async (Guid id, ClaimsPrincipal principal
     return payment is null ? Results.Conflict(new { message = "Payment cannot be processed." }) : Results.Ok(new { payment });
 });
 app.Run();
-public partial class Program;
+
+public partial class Program { }

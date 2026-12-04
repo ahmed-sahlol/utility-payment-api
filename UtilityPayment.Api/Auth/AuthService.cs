@@ -13,11 +13,13 @@ public sealed class AuthService(NpgsqlDataSource dataSource)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 100)
             throw new ArgumentException("Name is required and must be at most 100 characters.");
-        if (!System.Net.Mail.MailAddress.TryCreate(request.Email, out var parsed) ||
+        if (string.IsNullOrWhiteSpace(request.Email) ||
+            !System.Net.Mail.MailAddress.TryCreate(request.Email, out var parsed) ||
             !parsed.Address.Equals(request.Email, StringComparison.OrdinalIgnoreCase) || request.Email.Length > 255)
             throw new ArgumentException("A valid email is required.");
-        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8)
-            throw new ArgumentException("Password must contain at least 8 characters.");
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8 ||
+            Encoding.UTF8.GetByteCount(request.Password) > 72)
+            throw new ArgumentException("Password must contain 8-72 UTF-8 bytes.");
 
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
@@ -36,6 +38,7 @@ public sealed class AuthService(NpgsqlDataSource dataSource)
 
     public async Task<AuthResponse?> LoginAsync(LoginRequest request, IConfiguration config, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password)) return null;
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand(
             "SELECT id, name, email, password_hash FROM users WHERE email = @email", connection);

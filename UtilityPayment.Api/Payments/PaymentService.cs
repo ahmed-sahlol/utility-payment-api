@@ -11,16 +11,29 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
         if (!ValidBillType(request.BillType) || request.Amount <= 0 || decimal.Round(request.Amount, 2) != request.Amount)
             return null;
         await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
         await using var command = new NpgsqlCommand("""
             INSERT INTO payments(user_id, bill_type, amount)
             VALUES (@user_id, @bill_type, @amount)
             RETURNING id, bill_type, amount, status, created_at, updated_at;
-            """, connection);
+            """, connection, transaction);
         command.Parameters.AddWithValue("user_id", userId);
         command.Parameters.AddWithValue("bill_type", request.BillType.Trim().ToLowerInvariant());
         command.Parameters.AddWithValue("amount", request.Amount);
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? ReadPayment(reader) : null;
+        PaymentDto payment;
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return null;
+            payment = ReadPayment(reader);
+        }
+        await using var history = new NpgsqlCommand("""
+            INSERT INTO payment_status_history(payment_id, old_status, new_status)
+            VALUES (@id, NULL, 'pending');
+            """, connection, transaction);
+        history.Parameters.AddWithValue("id", payment.Id);
+        await history.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
+        return payment;
     }
 
     public async Task<IReadOnlyList<PaymentDto>> GetAllAsync(Guid userId, CancellationToken ct)
