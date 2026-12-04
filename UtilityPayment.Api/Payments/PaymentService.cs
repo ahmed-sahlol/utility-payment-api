@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Npgsql;
 
 namespace UtilityPayment.Api.Payments;
@@ -6,34 +9,91 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
 {
     private static readonly HashSet<string> BillTypes = ["electricity", "water", "gas"];
 
-    public async Task<PaymentDto?> CreateAsync(Guid userId, CreatePaymentRequest request, CancellationToken ct)
+    public async Task<CreatePaymentResult> CreateAsync(
+        Guid userId, string idempotencyKey, CreatePaymentRequest request, CancellationToken ct)
     {
-        if (!ValidBillType(request.BillType) || request.Amount <= 0 || decimal.Round(request.Amount, 2) != request.Amount)
-            return null;
+        var billType = request.BillType.Trim().ToLowerInvariant();
+        if (!ValidBillType(billType) || request.Amount <= 0 ||
+            decimal.Round(request.Amount, 2) != request.Amount)
+            return new(null, Invalid: true, Conflict: false, Replayed: false);
+
+        var requestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{billType}\n{request.Amount.ToString("0.00", CultureInfo.InvariantCulture)}")));
+
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
+
+        await using var reserve = new NpgsqlCommand("""
+            INSERT INTO payment_idempotency(user_id, idempotency_key, request_hash)
+            VALUES (@user_id, @key, @hash)
+            ON CONFLICT (user_id, idempotency_key) DO NOTHING
+            RETURNING idempotency_key;
+            """, connection, transaction);
+        reserve.Parameters.AddWithValue("user_id", userId);
+        reserve.Parameters.AddWithValue("key", idempotencyKey);
+        reserve.Parameters.AddWithValue("hash", requestHash);
+        var reserved = await reserve.ExecuteScalarAsync(ct) is not null;
+
+        if (!reserved)
+        {
+            await using var existing = new NpgsqlCommand("""
+                SELECT request_hash, payment_id
+                FROM payment_idempotency
+                WHERE user_id = @user_id AND idempotency_key = @key;
+                """, connection, transaction);
+            existing.Parameters.AddWithValue("user_id", userId);
+            existing.Parameters.AddWithValue("key", idempotencyKey);
+            await using var reader = await existing.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+                throw new InvalidOperationException("The idempotency record disappeared during the request.");
+
+            var sameRequest = string.Equals(reader.GetString(0), requestHash, StringComparison.Ordinal);
+            var paymentId = reader.IsDBNull(1) ? (Guid?)null : reader.GetGuid(1);
+            await reader.CloseAsync();
+
+            if (!sameRequest)
+                return new(null, Invalid: false, Conflict: true, Replayed: false);
+            if (paymentId is null)
+                throw new InvalidOperationException("The idempotency record has no completed payment.");
+
+            var replayedPayment = await GetByIdAsync(userId, paymentId.Value, ct);
+            if (replayedPayment is null)
+                throw new InvalidOperationException("The payment associated with this key no longer exists.");
+            await transaction.CommitAsync(ct);
+            return new(replayedPayment, Invalid: false, Conflict: false, Replayed: true);
+        }
+
         await using var command = new NpgsqlCommand("""
             INSERT INTO payments(user_id, bill_type, amount)
             VALUES (@user_id, @bill_type, @amount)
             RETURNING id, bill_type, amount, status, created_at, updated_at;
             """, connection, transaction);
         command.Parameters.AddWithValue("user_id", userId);
-        command.Parameters.AddWithValue("bill_type", request.BillType.Trim().ToLowerInvariant());
+        command.Parameters.AddWithValue("bill_type", billType);
         command.Parameters.AddWithValue("amount", request.Amount);
+
         PaymentDto payment;
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
-            if (!await reader.ReadAsync(ct)) return null;
+            if (!await reader.ReadAsync(ct))
+                throw new InvalidOperationException("Payment insert returned no row.");
             payment = ReadPayment(reader);
         }
+
         await using var history = new NpgsqlCommand("""
             INSERT INTO payment_status_history(payment_id, old_status, new_status)
             VALUES (@id, NULL, 'pending');
+            UPDATE payment_idempotency
+            SET payment_id = @id
+            WHERE user_id = @user_id AND idempotency_key = @key;
             """, connection, transaction);
         history.Parameters.AddWithValue("id", payment.Id);
+        history.Parameters.AddWithValue("user_id", userId);
+        history.Parameters.AddWithValue("key", idempotencyKey);
         await history.ExecuteNonQueryAsync(ct);
+
         await transaction.CommitAsync(ct);
-        return payment;
+        return new(payment, Invalid: false, Conflict: false, Replayed: false);
     }
 
     public async Task<IReadOnlyList<PaymentDto>> GetAllAsync(Guid userId, CancellationToken ct)
@@ -76,13 +136,9 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
         command.Parameters.AddWithValue("payment_id", paymentId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-        {
-            history.Add(new PaymentHistoryDto(
-                reader.GetInt64(0),
+            history.Add(new PaymentHistoryDto(reader.GetInt64(0),
                 reader.IsDBNull(1) ? null : reader.GetString(1),
-                reader.GetString(2),
-                reader.GetDateTime(3)));
-        }
+                reader.GetString(2), reader.GetDateTime(3)));
         return history;
     }
 
@@ -125,7 +181,6 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
             select.Parameters.AddWithValue("user_id", userId);
             if (await select.ExecuteScalarAsync(ct) is null) return null;
 
-            // Persist the simulated provider outcome before releasing the row lock.
             outcome = Random.Shared.Next(100) < 90 ? "successful" : "failed";
             await using var update = new NpgsqlCommand("""
                 UPDATE payments SET status = 'processing', processing_result = @result, updated_at = now()
@@ -149,20 +204,15 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using var command = new NpgsqlCommand("""
             WITH candidates AS (
-                SELECT id, processing_result
-                FROM payments
+                SELECT id, processing_result FROM payments
                 WHERE status = 'processing'
                   AND processing_result IN ('successful', 'failed')
                   AND updated_at < now() - interval '1 minute'
-                ORDER BY updated_at
-                FOR UPDATE SKIP LOCKED
-                LIMIT 25
+                ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 25
             ),
             completed AS (
-                UPDATE payments p
-                SET status = c.processing_result, updated_at = now()
-                FROM candidates c
-                WHERE p.id = c.id
+                UPDATE payments p SET status = c.processing_result, updated_at = now()
+                FROM candidates c WHERE p.id = c.id
                 RETURNING p.id, c.processing_result
             )
             INSERT INTO payment_status_history(payment_id, old_status, new_status)
@@ -179,8 +229,7 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using var command = new NpgsqlCommand("""
             WITH completed AS (
-                UPDATE payments
-                SET status = @status, updated_at = now()
+                UPDATE payments SET status = @status, updated_at = now()
                 WHERE id = @id AND status = 'processing'
                 RETURNING id
             )
@@ -198,3 +247,5 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
         new(reader.GetGuid(0), reader.GetString(1), reader.GetDecimal(2), reader.GetString(3),
             reader.GetDateTime(4), reader.GetDateTime(5));
 }
+
+public sealed record CreatePaymentResult(PaymentDto? Payment, bool Invalid, bool Conflict, bool Replayed);

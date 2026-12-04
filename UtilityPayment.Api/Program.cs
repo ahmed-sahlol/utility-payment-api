@@ -67,12 +67,28 @@ auth.MapPost("/login", async (LoginRequest request, AuthService service, IConfig
 });
 
 var payments = app.MapGroup("/payments").RequireAuthorization();
-payments.MapPost("/", async (CreatePaymentRequest request, ClaimsPrincipal principal, PaymentService service, CancellationToken ct) =>
+payments.MapPost("/", async (
+    CreatePaymentRequest request,
+    ClaimsPrincipal principal,
+    PaymentService service,
+    HttpRequest httpRequest,
+    CancellationToken ct) =>
 {
-    if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
-    var payment = await service.CreateAsync(userId, request, ct);
-    return payment is null ? Results.BadRequest(new { message = "Bill type must be electricity, water, or gas; amount must be greater than zero and fit NUMERIC(12,2)." })
-        : Results.Created($"/payments/{payment.Id}", payment);
+    if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        return Results.Unauthorized();
+
+    var keyHeader = httpRequest.Headers["Idempotency-Key"].ToString().Trim();
+    if (keyHeader.Length is 0 or > 128)
+        return Results.BadRequest(new { message = "A valid Idempotency-Key header (1-128 characters) is required." });
+
+    var result = await service.CreateAsync(userId, keyHeader, request, ct);
+    if (result.Invalid)
+        return Results.BadRequest(new { message = "Bill type must be electricity, water, or gas; amount must be greater than zero and fit NUMERIC(12,2)." });
+    if (result.Conflict)
+        return Results.Conflict(new { message = "This Idempotency-Key was already used with a different request." });
+    return result.Replayed
+        ? Results.Ok(result.Payment)
+        : Results.Created($"/payments/{result.Payment!.Id}", result.Payment);
 });
 payments.MapGet("/", async (ClaimsPrincipal principal, PaymentService service, CancellationToken ct) =>
 {

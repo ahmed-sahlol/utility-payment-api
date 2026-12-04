@@ -68,7 +68,7 @@ Vite serves the application at `http://localhost:5173`. Set `VITE_API_URL` in `f
 | POST | `/auth/register` | No | Create an account |
 | POST | `/auth/login` | No | Sign in and receive a JWT |
 | GET | `/health` | No | API health |
-| POST | `/payments` | JWT | Create a payment |
+| POST | `/payments` | JWT + `Idempotency-Key` | Create a payment safely across client retries |
 | GET | `/payments` | JWT | List the current user's payments |
 | GET | `/payments/{id}` | JWT | Get a payment |
 | GET | `/payments/{id}/history` | JWT | Get payment status history |

@@ -29,3 +29,15 @@ CREATE TABLE IF NOT EXISTS payment_status_history (
     new_status VARCHAR(20) NOT NULL,
     changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS payment_idempotency (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    idempotency_key VARCHAR(128) NOT NULL,
+    request_hash CHAR(64) NOT NULL,
+    payment_id UUID REFERENCES payments(id) ON DELETE RESTRICT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, idempotency_key),
+    CONSTRAINT uq_payment_idempotency_payment UNIQUE (payment_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_idempotency_created ON payment_idempotency(created_at);
