@@ -1,20 +1,8 @@
-
-# Dependencies
-node_modules/
-
-# Environment variables and secrets
-.env
-.env.*
-
-# Allow an example environment file
-!.env.example
-
-# IDE
+bin/
+obj/
+.vs/
 .idea/
-
-# Logs
-*.log
-
-# OS files
-.DS_Store
-Thumbs.db
+.env
+*.user
+*.suo
+TestResults/

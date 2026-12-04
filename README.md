@@ -1,310 +1,118 @@
-# Utility Payment System
+# Utility Payment API
 
-A full-stack utility bill payment application built with **Node.js, Express, PostgreSQL, and React**.
-
-The project demonstrates backend engineering concepts such as JWT authentication, authorization, transactional payment
-processing, database consistency, concurrency control, and automated recovery of interrupted payments.
+Backend-only utility bill payment API built with **ASP.NET Core 10**, **PostgreSQL**, and **Npgsql**. The application uses parameterized SQL directly; it does not use Entity Framework or another ORM.
 
 ## Features
 
-### Authentication & Authorization
-
-- User registration and login.
-- Password hashing using bcrypt.
-- JWT-based authentication.
-- User-specific payment access and ownership protection.
-- Protected frontend routes.
-
-### Payment Management
-
-- Create utility payments.
-- View payment history and payment details.
-- Update pending payments.
-- Process payments with simulated success and failure outcomes.
-- Track payment status transitions.
-
-### Backend Engineering
-
-- RESTful API using Express.js.
-- PostgreSQL integration using parameterized SQL queries.
-- Database transactions for consistent payment updates.
+- JWT authentication and user-scoped authorization.
+- BCrypt password hashing.
+- Payment creation, listing, retrieval, and pending-payment updates.
+- Payment processing lifecycle with a persisted intermediate state.
+- PostgreSQL transactions and row-level locking with `SELECT ... FOR UPDATE`.
+- Background recovery using `FOR UPDATE SKIP LOCKED`.
 - Payment status history.
-- Row-level locking with `FOR UPDATE SKIP LOCKED`.
-- Automatic recovery of stale processing payments.
-- Swagger/OpenAPI documentation.
+- Swagger/OpenAPI.
 
-### Frontend
+## Requirements
 
-- React-based dashboard.
-- Registration and login pages.
-- Payment creation and management.
-- Payment details and status visualization.
-- Protected routes and API integration.
+- .NET 10 SDK
+- PostgreSQL 14+
+- Git
 
-## Tech Stack
+## Setup
 
-| Layer             | Technologies         |
-|-------------------|----------------------|
-| Backend           | Node.js, Express.js  |
-| Frontend          | React, Vite          |
-| Database          | PostgreSQL           |
-| Database Client   | node-postgres (`pg`) |
-| Authentication    | JWT, bcrypt          |
-| Styling           | Tailwind CSS         |
-| API Documentation | Swagger / OpenAPI    |
-| Testing           | Jest, Supertest      |
-| Version Control   | Git, GitHub          |
+1. Create a PostgreSQL database named `utility_payment`.
+2. Run the schema:
 
-## Architecture
+   ```bash
+   psql -d utility_payment -f database/schema.sql
+   ```
 
-```text
-                 React Frontend
-                 (Vite + React)
-                       |
-                       | HTTP / JSON
-                       v
-                Express REST API
-                       |
-             +---------+---------+
-             |         |         |
-          Routes   Middleware  Controllers
-             |         |         |
-             +---------+---------+
-                       |
-                 Service Layer
-                       |
-                       v
-                  PostgreSQL
-                       |
-             +---------+---------+
-             |                   |
-          Payments         Status History
-```
+3. Configure environment variables (or user secrets). Copy `.env.example` as a reference. ASP.NET Core does not load `.env` files automatically.
 
-## Payment Lifecycle
+   PowerShell example:
 
-Payments follow this lifecycle:
+   ```powershell
+   $env:ConnectionStrings__Default="Host=localhost;Port=5432;Database=utility_payment;Username=postgres;Password=YOUR_PASSWORD"
+   $env:Jwt__Secret="replace_with_a_long_random_secret_at_least_32_characters"
+   ```
 
-```text
-       pending
-          |
-          v
-      processing
-          |
-       +--+--+
-       |     |
-       v     v
-  successful failed
-```
+4. Run the API:
 
-The payment processing workflow includes:
+   ```bash
+   dotnet restore UtilityPayment.Api/UtilityPayment.Api.csproj
+   dotnet run --project UtilityPayment.Api
+   ```
 
-1. A pending payment is selected for processing.
-2. The payment status changes to `processing`.
-3. The simulated processing result is stored.
-4. The final payment status is recorded.
-5. Status transitions are saved in the payment history table.
+The API listens on the URL printed by ASP.NET Core. Swagger is available at `/swagger`, and health check at `/health`.
 
-### Automatic Payment Recovery
-
-The backend includes a background recovery job to handle interrupted payment processing.
-
-- Runs when the server starts and every 60 seconds afterward.
-- Finds payments that have remained in `processing` for more than five minutes.
-- Recovers payments with a saved, valid processing result.
-- Uses PostgreSQL transactions and `FOR UPDATE SKIP LOCKED` to coordinate concurrent recovery workers.
-- Leaves payments with unknown outcomes unchanged rather than guessing their final status.
-
-This demonstrates how a backend can recover from interrupted operations while preserving data consistency.
-
-## API Endpoints
-
-All payment endpoints require JWT authentication.
+## Endpoints
 
 ### Authentication
 
-| Method | Endpoint         | Description                    |
-|--------|------------------|--------------------------------|
-| POST   | `/auth/register` | Register a new user            |
-| POST   | `/auth/login`    | Authenticate and receive a JWT |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/auth/register` | Create an account |
+| POST | `/auth/login` | Receive a JWT |
 
-### Payments
+### Payments (JWT required)
 
-| Method | Endpoint                | Description                           |
-|--------|-------------------------|---------------------------------------|
-| POST   | `/payments`             | Create a payment                      |
-| GET    | `/payments`             | Get the authenticated user's payments |
-| GET    | `/payments/:id`         | Get payment details                   |
-| PATCH  | `/payments/:id`         | Update a pending payment              |
-| POST   | `/payments/:id/process` | Process a payment                     |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/payments` | Create a utility payment |
+| GET | `/payments` | List the current user's payments |
+| GET | `/payments/{id}` | Get one payment |
+| PATCH | `/payments/{id}` | Update a pending payment |
+| POST | `/payments/{id}/process` | Process a pending payment |
 
-### Other
+Bill types: `electricity`, `water`, `gas`. Amounts use C# `decimal` and PostgreSQL `NUMERIC(12,2)`; values must be greater than zero.
 
-| Method | Endpoint    | Description               |
-|--------|-------------|---------------------------|
-| GET    | `/health`   | API health check          |
-| GET    | `/api-docs` | Swagger API documentation |
+## Example requests
 
-## Getting Started
+Register:
 
-### Prerequisites
+```http
+POST /auth/register
+Content-Type: application/json
 
-- Node.js
-- npm
-- PostgreSQL
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/ahmed-sahlol/utility-payment-api.git
-cd utility-payment-api
+{ "name": "Ahmed", "email": "ahmed@example.com", "password": "strong-password" }
 ```
 
-### 2. Install backend dependencies
+Create payment:
 
-```bash
-npm install
+```http
+POST /payments
+Authorization: Bearer YOUR_TOKEN
+Content-Type: application/json
+
+{ "billType": "electricity", "amount": 250.00 }
 ```
 
-### 3. Configure backend environment variables
+## Payment consistency notes
 
-Create a `.env` file in the root directory:
+Processing first commits a `processing` status and a known simulated outcome. Finalization is a separate transaction. If the process stops between those transactions, the recovery worker can safely finish the payment. Recovery claims rows with `FOR UPDATE SKIP LOCKED`, preventing concurrent workers from claiming the same row.
 
-```env
-PORT=3000
+This demo simulates a provider result. A real external payment provider requires idempotency keys and careful handling of unknown outcomes; do not hold a database row lock while making a network request.
 
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=utility-payment-api
-DB_USER=your_database_user
-DB_PASSWORD=your_database_password
-
-JWT_SECRET=your_long_random_secret
-TEST_DB_NAME=utility_payment_test
-
-CLIENT_URL=http://localhost:5173
-```
-
-Use your own PostgreSQL credentials and a strong, private JWT secret.
-
-Make sure the required database schema is created before starting the application.
-
-### 4. Start the backend
-
-```bash
-npm start
-```
-
-The API will run at:
-
-`http://localhost:3000`
-
-### 5. Set up the frontend
-
-Open another terminal:
-
-```bash
-cd frontend
-npm install
-```
-
-Create `frontend/.env`:
-
-```env
-VITE_API_URL=http://localhost:3000
-```
-
-Start the development server:
-
-```bash
-npm run dev
-```
-
-The frontend will be available at:
-
-`http://localhost:5173`
-
-## Running Tests
-
-Run backend automated tests from the project root:
-
-```bash
-npm test
-```
-
-The test suite uses Jest and Supertest.
-
-The integration tests require a separate PostgreSQL test database configured with the expected schema.
-
-### Production Build
-
-Build the React frontend:
-
-```bash
-cd frontend
-npm run build
-```
-
-Vite generates the production files inside `frontend/dist`.
-
-## Project Structure
+## Project structure
 
 ```text
-utility-payment-api/
-│
-├── controllers/
-│   ├── authController.js
-│   └── paymentController.js
-│
-├── middleware/
-│   └── authMiddleware.js
-│
-├── routes/
-│   ├── authRoutes.js
-│   └── paymentRoutes.js
-│
-├── services/
-│   ├── authService.js
-│   └── paymentService.js
-│
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── App.jsx
-│   │   ├── AuthContext.jsx
-│   │   ├── ProtectedRoute.jsx
-│   │   └── api.js
-│   └── package.json
-│
-├── app.js
-├── server.js
-├── db.js
-├── package.json
-└── README.md
+UtilityPayment.Api/
+  Auth/
+  Data/
+  Payments/
+  Workers/
+  Program.cs
+database/
+  schema.sql
 ```
 
-## Testing Results
+## Security
 
-- Backend automated tests: **45 passed**.
-- Test suites: **4 passed**.
-- Frontend production build: **Successful**.
-- Manual testing: Registration, login, payment creation, payment details, payment updates, and payment processing.
-- Authorization testing: Verified that users cannot access payments belonging to other users.
+- Never commit real credentials or JWT secrets.
+- Use HTTPS and secret management in production.
+- Add rate limiting, refresh-token strategy, migrations, and automated tests before production use.
 
-## Future Improvements
+## License
 
-- Add payment pagination and advanced filtering.
-- Introduce database migrations.
-- Add rate limiting and further security hardening.
-- Expand concurrency and failure-recovery tests.
-- Deploy the frontend and backend.
-- Add CI/CD automation.
-
-## Author
-
-**Ahmed Mostafa**
-
-GitHub: [@ahmed-sahlol](https://github.com/ahmed-sahlol)
-
-[Project Repository](https://github.com/ahmed-sahlol/utility-payment-api)
+Add a license before distributing this project.
