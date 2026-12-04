@@ -129,6 +129,56 @@ public sealed class PaymentIdempotencyTests(PostgreSqlFixture fixture)
         Assert.Equal(9_999_999_999.99m, result.Payment.Amount);
     }
 
+
+    [Fact]
+    public async Task ConcurrentProcessingRequests_TransitionPaymentOnlyOnce()
+    {
+        var userId = await CreateUserAsync();
+        await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
+        var service = new PaymentService(dataSource);
+
+        var created = await service.CreateAsync(userId, "process-once-key",
+            new CreatePaymentRequest("electricity", 420m), CancellationToken.None);
+        Assert.NotNull(created.Payment);
+
+        var results = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ =>
+                service.ProcessAsync(userId, created.Payment.Id, CancellationToken.None)));
+
+        var processed = Assert.Single(results.Where(payment => payment is not null));
+        Assert.Contains(processed!.Status, new[] { "successful", "failed" });
+        Assert.Null(await service.ProcessAsync(userId, created.Payment.Id, CancellationToken.None));
+
+        Assert.Equal(processed.Status, await GetPaymentStatusAsync(created.Payment.Id));
+        Assert.Equal(new[] { "pending", "processing", processed.Status },
+            await GetHistoryStatusesAsync(created.Payment.Id));
+    }
+
+    private async Task<string> GetPaymentStatusAsync(Guid paymentId)
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT status FROM payments WHERE id = @payment_id;", connection);
+        command.Parameters.AddWithValue("payment_id", paymentId);
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<string[]> GetHistoryStatusesAsync(Guid paymentId)
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT new_status FROM payment_status_history
+            WHERE payment_id = @payment_id ORDER BY id;
+            """, connection);
+        command.Parameters.AddWithValue("payment_id", paymentId);
+        var statuses = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) statuses.Add(reader.GetString(0));
+        return statuses.ToArray();
+    }
+
     private async Task<Guid> CreateUserAsync()
     {
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
