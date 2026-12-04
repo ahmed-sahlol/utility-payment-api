@@ -11,7 +11,6 @@ export default function NewPayment() {
   const [amount, setAmount] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const submit = async (e) => {
     e.preventDefault();
@@ -20,7 +19,7 @@ export default function NewPayment() {
     setError('');
     setLoading(true);
     try {
-      const payment = await api.createPayment({ billType, amount: value }, idempotencyKey);
+      const payment = await api.createPayment({ billType, amount: value });
       navigate(`/payments/${payment.id}`, { replace: true });
     } catch (err) {
       setError(err.message);
@@ -43,7 +42,7 @@ export default function NewPayment() {
               <button
                 type="button"
                 key={value}
-                onClick={() => { setBillType(value); setIdempotencyKey(crypto.randomUUID()); }}
+                onClick={() => setBillType(value)}
                 className={`flex flex-col items-center gap-1 rounded-xl border p-3.5 text-xs font-medium transition ${
                   billType === value ? 'border-brand bg-brand-soft text-brand ring-1 ring-brand' : 'border-line text-muted hover:border-brand/40'
                 }`}
@@ -62,7 +61,7 @@ export default function NewPayment() {
             inputMode="decimal"
             placeholder="250"
             value={amount}
-            onChange={(e) => { setAmount(e.target.value); setIdempotencyKey(crypto.randomUUID()); }}
+            onChange={(e) => setAmount(e.target.value)}
           />
         </div>
 

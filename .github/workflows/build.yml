@@ -24,6 +24,9 @@ jobs:
       - name: Build API
         run: dotnet build UtilityPayment.Api/UtilityPayment.Api.csproj --no-restore --configuration Release
 
+      - name: Run PostgreSQL integration tests
+        run: dotnet test UtilityPayment.Tests/UtilityPayment.Tests.csproj --configuration Release
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:

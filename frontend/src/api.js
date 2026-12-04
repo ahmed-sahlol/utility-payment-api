@@ -16,12 +16,11 @@ export const tokenStore = {
     clear: () => localStorage.removeItem('token'),
 };
 
-async function request(path, { method = 'GET', body, auth = true, extraHeaders = {} } = {}) {
+async function request(path, { method = 'GET', body, auth = true } = {}) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const token = tokenStore.get();
     if (auth && token) headers.Authorization = `Bearer ${token}`;
-    Object.assign(headers, extraHeaders);
 
     let response;
     try {
@@ -53,9 +52,7 @@ export const api = {
     login: (data) => request('/auth/login', { method: 'POST', body: data, auth: false }),
     getPayments: async () => (await request('/payments')).map(normalize),
     getPayment: async (id) => normalize(await request(`/payments/${id}`)),
-    createPayment: async (data, idempotencyKey) => normalize(await request('/payments', {
-        method: 'POST', body: data, extraHeaders: { 'Idempotency-Key': idempotencyKey },
-    })),
+    createPayment: async (data) => normalize(await request('/payments', { method: 'POST', body: data })),
     updatePayment: async (id, data) => normalize(await request(`/payments/${id}`, { method: 'PATCH', body: data })),
     processPayment: async (id) => {
         const response = await request(`/payments/${id}/process`, { method: 'POST' });
