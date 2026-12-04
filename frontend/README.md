@@ -1,23 +1,28 @@
 # Utility Payments Web
 
-React frontend for the Utility Payment API. The UI source is preserved; its API base URL now targets the ASP.NET Core backend.
+React client for the Utility Payment API.
 
-## Run
+## Requirements
 
-1. Start PostgreSQL and the ASP.NET Core API (default: http://localhost:5000).
-2. Copy `.env.example` to `.env` and confirm `VITE_API_URL=http://localhost:5000`.
-3. From this directory:
+- Node.js 18+
+- npm
 
-   ```bash
-   npm install
-   npm run dev
-   ```
+## Setup
 
-Vite runs the frontend at http://localhost:5173. The backend CORS policy allows this origin by default.
+1. Start the ASP.NET Core API at `http://localhost:5000`.
+2. Copy `.env.example` to `.env` if you need to change the API address.
+3. Install dependencies and start Vite:
 
-## Structure
+```bash
+npm install
+npm run dev
+```
 
-- `src/api.js` — HTTP client, JWT header, 401 handling, and response normalization.
-- `src/AuthContext.jsx` — user and token state.
-- `src/ProtectedRoute.jsx` — protected routes.
-- `src/pages/` — Login, Register, Payments, NewPayment, and PaymentDetails.
+The development server runs at `http://localhost:5173`.
+
+## Application
+
+- `src/api.js` — API requests and JWT handling.
+- `src/AuthContext.jsx` — authentication state.
+- `src/ProtectedRoute.jsx` — routes that require authentication.
+- `src/pages/` — login, registration, payment list, creation, and details.
