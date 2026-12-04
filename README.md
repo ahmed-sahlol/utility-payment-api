@@ -1,95 +1,89 @@
 # Utility Payment System
 
-Full-stack utility bill payment application.
+A full-stack application for managing electricity, water, and gas bill payments.
 
-| Layer | Technology |
-|---|---|
-| Frontend | React 18, Vite, Tailwind CSS |
-| Backend | ASP.NET Core 10 Minimal API |
-| Database | PostgreSQL |
-| Data access | Npgsql + parameterized SQL (no ORM) |
-| Authentication | JWT + BCrypt |
+## Technology
+
+- **Frontend:** React 18, Vite, Tailwind CSS
+- **Backend:** ASP.NET Core 10 Minimal API
+- **Database:** PostgreSQL
+- **Data access:** Npgsql with parameterized SQL
+- **Authentication:** JWT and BCrypt
 
 ## Features
 
-- React dashboard, registration, login, payment listing, details, and pending-payment editing.
-- JWT authentication and user-scoped payment access.
-- Utility payment creation and simulated processing.
-- PostgreSQL `NUMERIC(12,2)` / C# `decimal` for money.
-- Parameterized SQL, transactions, and `SELECT ... FOR UPDATE`.
-- Persisted payment state transitions and status history.
-- Background recovery using `FOR UPDATE SKIP LOCKED`.
-- Swagger/OpenAPI and health endpoint.
+- User registration and login
+- Authenticated, user-scoped payment operations
+- Create, view, edit, and process utility payments
+- Payment status history
+- PostgreSQL transactions and row-level locking
+- Recovery of interrupted payment processing
+- Swagger API documentation and health endpoint
 
-## Prerequisites
+## Requirements
 
 - .NET 10 SDK
-- PostgreSQL 14+
-- Node.js 18+ and npm
+- PostgreSQL 14 or later
+- Node.js 18 or later and npm
 
-## Database setup
+## Database
 
-Create a database named `utility_payment`, then run:
+Create a database named `utility_payment` and apply the schema:
 
 ```bash
 psql -d utility_payment -f database/schema.sql
 ```
 
-## Start the backend
+## Run the API
 
-Set configuration in PowerShell (ASP.NET Core does not automatically load `.env`):
+Set the required environment variables in PowerShell:
 
 ```powershell
 $env:ConnectionStrings__Default="Host=localhost;Port=5432;Database=utility_payment;Username=postgres;Password=YOUR_PASSWORD"
-$env:Jwt__Secret="use-a-long-random-secret-at-least-32-characters"
+$env:Jwt__Secret="replace-with-a-random-secret-at-least-32-characters"
+$env:ASPNETCORE_URLS="http://localhost:5000"
+
 dotnet restore UtilityPayment.Api/UtilityPayment.Api.csproj
 dotnet run --project UtilityPayment.Api
 ```
 
-The API defaults to `http://localhost:5000`. Swagger is at `/swagger`; health check is `/health`.
+The API listens on `http://localhost:5000`. Swagger is available at `/swagger`, and the health endpoint is `/health`.
 
-## Start the frontend
+## Run the frontend
 
-In another terminal:
+Open another terminal:
 
 ```bash
 cd frontend
-copy .env.example .env
 npm install
 npm run dev
 ```
 
-Vite defaults to `http://localhost:5173`; `VITE_API_URL` points to the API. The backend CORS policy allows this origin by default.
+Vite serves the application at `http://localhost:5173`. Set `VITE_API_URL` in `frontend/.env` if the API uses a different address.
 
-## API
+## API routes
 
-### Public
+| Method | Route | Authentication | Description |
+|---|---|---|---|
+| POST | `/auth/register` | No | Create an account |
+| POST | `/auth/login` | No | Sign in and receive a JWT |
+| GET | `/health` | No | API health |
+| POST | `/payments` | JWT | Create a payment |
+| GET | `/payments` | JWT | List the current user's payments |
+| GET | `/payments/{id}` | JWT | Get a payment |
+| GET | `/payments/{id}/history` | JWT | Get payment status history |
+| PATCH | `/payments/{id}` | JWT | Update a pending payment |
+| POST | `/payments/{id}/process` | JWT | Process a pending payment |
 
-| Method | Route | Purpose |
-|---|---|---|
-| POST | `/auth/register` | Register a user |
-| POST | `/auth/login` | Login and receive a JWT |
-| GET | `/health` | Health check |
+Supported bill types are `electricity`, `water`, and `gas`.
 
-### JWT required
+## Payment processing
 
-| Method | Route | Purpose |
-|---|---|---|
-| POST | `/payments` | Create a payment |
-| GET | `/payments` | List current user's payments |
-| GET | `/payments/{id}` | Get one owned payment |
-| PATCH | `/payments/{id}` | Edit a pending payment |
-| POST | `/payments/{id}/process` | Process a pending payment |
+The current processor simulates an external payment result. Processing first locks the payment row and records a `processing` state and its outcome in one transaction. A second transaction finalizes the status and appends the corresponding history entry. The background worker checks for interrupted processing records and recovers them using `FOR UPDATE SKIP LOCKED`.
 
-Bill types: `electricity`, `water`, `gas`.
+This application does not connect to a real payment provider. A production integration should use provider idempotency keys, signed callbacks, and explicit reconciliation for uncertain outcomes.
 
-## Payment consistency
-
-Processing locks the pending payment row, records a simulated provider result, and commits the `processing` state. A separate transaction finalizes the payment and appends history. If the process stops between those transactions, the background worker recovers stale processing rows using `FOR UPDATE SKIP LOCKED`.
-
-This is a learning/demo provider simulation, not a real money movement integration. A real provider integration needs idempotency keys and explicit handling of unknown provider outcomes. Do not hold a database row lock while making a network request.
-
-## Project layout
+## Repository structure
 
 ```text
 UtilityPayment.Api/
@@ -104,7 +98,3 @@ frontend/
   src/
   package.json
 ```
-
-## Current status
-
-The React source has been restored from the earlier frontend commit and its API base URL is configured for the .NET service. The migration still requires local `dotnet build`, PostgreSQL integration testing, and a frontend smoke test before production use. No real payment provider is connected.

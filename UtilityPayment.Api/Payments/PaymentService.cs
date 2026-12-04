@@ -63,6 +63,29 @@ public sealed class PaymentService(NpgsqlDataSource dataSource)
         return await reader.ReadAsync(ct) ? ReadPayment(reader) : null;
     }
 
+    public async Task<IReadOnlyList<PaymentHistoryDto>> GetHistoryAsync(Guid paymentId, CancellationToken ct)
+    {
+        var history = new List<PaymentHistoryDto>();
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT id, old_status, new_status, changed_at
+            FROM payment_status_history
+            WHERE payment_id = @payment_id
+            ORDER BY changed_at, id;
+            """, connection);
+        command.Parameters.AddWithValue("payment_id", paymentId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            history.Add(new PaymentHistoryDto(
+                reader.GetInt64(0),
+                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.GetString(2),
+                reader.GetDateTime(3)));
+        }
+        return history;
+    }
+
     public async Task<PaymentDto?> UpdateAsync(Guid userId, Guid id, UpdatePaymentRequest request, CancellationToken ct)
     {
         if (request.BillType is null && request.Amount is null) return null;

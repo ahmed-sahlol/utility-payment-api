@@ -1,7 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
-using BCrypt.Net;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 
@@ -30,7 +29,7 @@ public sealed class AuthService(NpgsqlDataSource dataSource)
             """, connection);
         command.Parameters.AddWithValue("name", request.Name.Trim());
         command.Parameters.AddWithValue("email", request.Email.Trim().ToLowerInvariant());
-        command.Parameters.AddWithValue("hash", BCrypt.HashPassword(request.Password));
+        command.Parameters.AddWithValue("hash", BCrypt.Net.BCrypt.HashPassword(request.Password));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         return new { id = reader.GetGuid(0), name = reader.GetString(1), email = reader.GetString(2), createdAt = reader.GetDateTime(3) };
@@ -48,7 +47,7 @@ public sealed class AuthService(NpgsqlDataSource dataSource)
         var user = new AuthUser(reader.GetGuid(0), reader.GetString(1), reader.GetString(2));
         var hash = reader.GetString(3);
         await reader.CloseAsync();
-        if (!BCrypt.Verify(request.Password, hash)) return null;
+        if (!BCrypt.Net.BCrypt.Verify(request.Password, hash)) return null;
 
         var minutes = double.TryParse(config["Jwt:ExpirationMinutes"], out var configured) ? configured : 60;
         var expires = DateTime.UtcNow.AddMinutes(minutes);
