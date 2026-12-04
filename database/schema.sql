@@ -19,10 +19,8 @@ CREATE TABLE IF NOT EXISTS payments (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_payments_user_created
-    ON payments(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_payments_recovery
-    ON payments(updated_at) WHERE status = 'processing';
+CREATE INDEX IF NOT EXISTS idx_payments_user_created ON payments(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payments_recovery ON payments(updated_at) WHERE status = 'processing';
 
 CREATE TABLE IF NOT EXISTS payment_status_history (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

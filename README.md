@@ -1,100 +1,95 @@
-# Utility Payment API
+# Utility Payment System
 
-Backend-only utility bill payment API built with **ASP.NET Core 10**, **PostgreSQL**, and **Npgsql**. The application uses parameterized SQL directly; it does not use Entity Framework or another ORM.
+Full-stack utility bill payment application.
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, Vite, Tailwind CSS |
+| Backend | ASP.NET Core 10 Minimal API |
+| Database | PostgreSQL |
+| Data access | Npgsql + parameterized SQL (no ORM) |
+| Authentication | JWT + BCrypt |
 
 ## Features
 
-- JWT authentication and user-scoped authorization.
-- BCrypt password hashing.
-- Payment creation, listing, retrieval, and pending-payment updates.
-- Payment processing lifecycle with a persisted intermediate state.
-- PostgreSQL transactions and row-level locking with `SELECT ... FOR UPDATE`.
+- React dashboard, registration, login, payment listing, details, and pending-payment editing.
+- JWT authentication and user-scoped payment access.
+- Utility payment creation and simulated processing.
+- PostgreSQL `NUMERIC(12,2)` / C# `decimal` for money.
+- Parameterized SQL, transactions, and `SELECT ... FOR UPDATE`.
+- Persisted payment state transitions and status history.
 - Background recovery using `FOR UPDATE SKIP LOCKED`.
-- Payment status history.
-- Swagger/OpenAPI.
+- Swagger/OpenAPI and health endpoint.
 
-## Requirements
+## Prerequisites
 
 - .NET 10 SDK
 - PostgreSQL 14+
-- Git
+- Node.js 18+ and npm
 
-## Setup
+## Database setup
 
-1. Create a PostgreSQL database named `utility_payment`.
-2. Run the schema:
+Create a database named `utility_payment`, then run:
 
-   ```bash
-   psql -d utility_payment -f database/schema.sql
-   ```
+```bash
+psql -d utility_payment -f database/schema.sql
+```
 
-3. Configure environment variables (or user secrets). Copy `.env.example` as a reference. ASP.NET Core does not load `.env` files automatically.
+## Start the backend
 
-   PowerShell example:
+Set configuration in PowerShell (ASP.NET Core does not automatically load `.env`):
 
-   ```powershell
-   $env:ConnectionStrings__Default="Host=localhost;Port=5432;Database=utility_payment;Username=postgres;Password=YOUR_PASSWORD"
-   $env:Jwt__Secret="replace_with_a_long_random_secret_at_least_32_characters"
-   ```
+```powershell
+$env:ConnectionStrings__Default="Host=localhost;Port=5432;Database=utility_payment;Username=postgres;Password=YOUR_PASSWORD"
+$env:Jwt__Secret="use-a-long-random-secret-at-least-32-characters"
+dotnet restore UtilityPayment.Api/UtilityPayment.Api.csproj
+dotnet run --project UtilityPayment.Api
+```
 
-4. Run the API:
+The API defaults to `http://localhost:5000`. Swagger is at `/swagger`; health check is `/health`.
 
-   ```bash
-   dotnet restore UtilityPayment.Api/UtilityPayment.Api.csproj
-   dotnet run --project UtilityPayment.Api
-   ```
+## Start the frontend
 
-The API listens on the URL printed by ASP.NET Core. Swagger is available at `/swagger`, and health check at `/health`.
+In another terminal:
 
-## Endpoints
+```bash
+cd frontend
+copy .env.example .env
+npm install
+npm run dev
+```
 
-### Authentication
+Vite defaults to `http://localhost:5173`; `VITE_API_URL` points to the API. The backend CORS policy allows this origin by default.
 
-| Method | Endpoint | Description |
+## API
+
+### Public
+
+| Method | Route | Purpose |
 |---|---|---|
-| POST | `/auth/register` | Create an account |
-| POST | `/auth/login` | Receive a JWT |
+| POST | `/auth/register` | Register a user |
+| POST | `/auth/login` | Login and receive a JWT |
+| GET | `/health` | Health check |
 
-### Payments (JWT required)
+### JWT required
 
-| Method | Endpoint | Description |
+| Method | Route | Purpose |
 |---|---|---|
-| POST | `/payments` | Create a utility payment |
-| GET | `/payments` | List the current user's payments |
-| GET | `/payments/{id}` | Get one payment |
-| PATCH | `/payments/{id}` | Update a pending payment |
+| POST | `/payments` | Create a payment |
+| GET | `/payments` | List current user's payments |
+| GET | `/payments/{id}` | Get one owned payment |
+| PATCH | `/payments/{id}` | Edit a pending payment |
 | POST | `/payments/{id}/process` | Process a pending payment |
 
-Bill types: `electricity`, `water`, `gas`. Amounts use C# `decimal` and PostgreSQL `NUMERIC(12,2)`; values must be greater than zero.
+Bill types: `electricity`, `water`, `gas`.
 
-## Example requests
+## Payment consistency
 
-Register:
+Processing locks the pending payment row, records a simulated provider result, and commits the `processing` state. A separate transaction finalizes the payment and appends history. If the process stops between those transactions, the background worker recovers stale processing rows using `FOR UPDATE SKIP LOCKED`.
 
-```http
-POST /auth/register
-Content-Type: application/json
+This is a learning/demo provider simulation, not a real money movement integration. A real provider integration needs idempotency keys and explicit handling of unknown provider outcomes. Do not hold a database row lock while making a network request.
 
-{ "name": "Ahmed", "email": "ahmed@example.com", "password": "strong-password" }
-```
-
-Create payment:
-
-```http
-POST /payments
-Authorization: Bearer YOUR_TOKEN
-Content-Type: application/json
-
-{ "billType": "electricity", "amount": 250.00 }
-```
-
-## Payment consistency notes
-
-Processing first commits a `processing` status and a known simulated outcome. Finalization is a separate transaction. If the process stops between those transactions, the recovery worker can safely finish the payment. Recovery claims rows with `FOR UPDATE SKIP LOCKED`, preventing concurrent workers from claiming the same row.
-
-This demo simulates a provider result. A real external payment provider requires idempotency keys and careful handling of unknown outcomes; do not hold a database row lock while making a network request.
-
-## Project structure
+## Project layout
 
 ```text
 UtilityPayment.Api/
@@ -105,14 +100,11 @@ UtilityPayment.Api/
   Program.cs
 database/
   schema.sql
+frontend/
+  src/
+  package.json
 ```
 
-## Security
+## Current status
 
-- Never commit real credentials or JWT secrets.
-- Use HTTPS and secret management in production.
-- Add rate limiting, refresh-token strategy, migrations, and automated tests before production use.
-
-## License
-
-Add a license before distributing this project.
+The React source has been restored from the earlier frontend commit and its API base URL is configured for the .NET service. The migration still requires local `dotnet build`, PostgreSQL integration testing, and a frontend smoke test before production use. No real payment provider is connected.
