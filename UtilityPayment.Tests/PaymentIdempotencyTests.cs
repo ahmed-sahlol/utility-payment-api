@@ -154,6 +154,82 @@ public sealed class PaymentIdempotencyTests(PostgreSqlFixture fixture)
             await GetHistoryStatusesAsync(created.Payment.Id));
     }
 
+    [Fact]
+    public async Task Recovery_FinalizesOnlyStaleProcessingPayments()
+    {
+        var userId = await CreateUserAsync();
+        await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
+        var service = new PaymentService(dataSource);
+
+        var stale = await service.CreateAsync(userId, "stale-recovery-key",
+            new CreatePaymentRequest("electricity", 75m), CancellationToken.None);
+        var recent = await service.CreateAsync(userId, "recent-recovery-key",
+            new CreatePaymentRequest("water", 95m), CancellationToken.None);
+        Assert.NotNull(stale.Payment);
+        Assert.NotNull(recent.Payment);
+
+        await MarkProcessingAsync(stale.Payment.Id, "successful", stale: true);
+        await MarkProcessingAsync(recent.Payment.Id, "failed", stale: false);
+
+        var recovered = await service.RecoverAsync(CancellationToken.None);
+
+        Assert.Equal(1, recovered);
+        Assert.Equal("successful", await GetPaymentStatusAsync(stale.Payment.Id));
+        Assert.Equal("processing", await GetPaymentStatusAsync(recent.Payment.Id));
+        Assert.Equal(new[] { "pending", "processing", "successful" },
+            await GetHistoryStatusesAsync(stale.Payment.Id));
+    }
+
+    [Fact]
+    public async Task ConcurrentRecoveryWorkers_DoNotLoseOrDuplicatePayments()
+    {
+        var userId = await CreateUserAsync();
+        await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
+        var service = new PaymentService(dataSource);
+
+        var paymentIds = new List<Guid>();
+        for (var index = 0; index < 30; index++)
+        {
+            var created = await service.CreateAsync(userId, $"recovery-batch-{index}",
+                new CreatePaymentRequest("gas", 10m + index), CancellationToken.None);
+            Assert.NotNull(created.Payment);
+            paymentIds.Add(created.Payment.Id);
+            await MarkProcessingAsync(created.Payment.Id, "successful", stale: true);
+        }
+
+        var results = await Task.WhenAll(
+            service.RecoverAsync(CancellationToken.None),
+            service.RecoverAsync(CancellationToken.None));
+
+        Assert.Equal(30, results.Sum());
+        foreach (var paymentId in paymentIds)
+        {
+            Assert.Equal("successful", await GetPaymentStatusAsync(paymentId));
+            Assert.Equal(new[] { "pending", "processing", "successful" },
+                await GetHistoryStatusesAsync(paymentId));
+        }
+    }
+
+    private async Task MarkProcessingAsync(Guid paymentId, string outcome, bool stale)
+    {
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            UPDATE payments
+            SET status = 'processing',
+                processing_result = @outcome,
+                updated_at = CASE WHEN @stale THEN now() - interval '2 minutes' ELSE now() END
+            WHERE id = @payment_id;
+
+            INSERT INTO payment_status_history(payment_id, old_status, new_status)
+            VALUES (@payment_id, 'pending', 'processing');
+            """, connection);
+        command.Parameters.AddWithValue("payment_id", paymentId);
+        command.Parameters.AddWithValue("outcome", outcome);
+        command.Parameters.AddWithValue("stale", stale);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private async Task<string> GetPaymentStatusAsync(Guid paymentId)
     {
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
